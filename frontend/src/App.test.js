@@ -1,8 +1,14 @@
-import { render, screen } from '@testing-library/react';
-import App from './App';
+import { render, screen } from "@testing-library/react";
+import axios from "axios";
+import App from "./App";
 
-test('renders learn react link', () => {
+jest.mock("axios"); // ✅ MUST be here (top level)
+
+test("renders app title", async () => {
+  axios.get.mockResolvedValue({ data: [] });
+
   render(<App />);
-  const linkElement = screen.getByText(/learn react/i);
-  expect(linkElement).toBeInTheDocument();
+
+  const title = await screen.findByText(/AI Hotel Reservation System/i);
+  expect(title).toBeInTheDocument();
 });

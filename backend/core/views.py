@@ -1,91 +1,75 @@
-from django.contrib.auth.models import User
-from django.shortcuts import render
-from django.utils.dateparse import parse_date
-from rest_framework import status, viewsets
-from rest_framework.decorators import api_view
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
+from django.contrib.auth import get_user_model
 
-from .models import Booking, Guest, Hotel, Room
-from .serializers import BookingSerializer, GuestSerializer, HotelSerializer, RoomSerializer
+from .models import Reservation, Room
+from .serializers import (
+    CreateReservationSerializer,
+    RegisterSerializer,
+    ReservationSerializer,
+    RoomSerializer,
+)
+
+User = get_user_model()
 
 
-@api_view(["GET"])
-def home(request):
-    return render(request, "index.html")
-
-
+# 🔹 TEST API
 @api_view(["GET"])
 def test_api(request):
-    return Response({"message": "API working 🚀"})
+    return Response({"message": "API working"})
 
 
+# 🔹 REGISTER USER
 @api_view(["POST"])
 def register_user(request):
-    username = request.data.get("username")
-    password = request.data.get("password")
-    email = request.data.get("email", "")
+    serializer = RegisterSerializer(data=request.data)
 
-    if not username or not password:
+    if serializer.is_valid():
+        user = serializer.save()
         return Response(
-            {"error": "username and password are required"},
-            status=status.HTTP_400_BAD_REQUEST,
+            {
+                "message": "User registered successfully",
+                "user_id": user.id,
+            },
+            status=status.HTTP_201_CREATED,
         )
 
-    if User.objects.filter(username=username).exists():
-        return Response(
-            {"error": "username already exists"},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-    user = User.objects.create_user(username=username, password=password, email=email)
+
+# 🔹 ROOM VIEW (READ ONLY)
+class RoomViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = Room.objects.filter(available=True)
+    serializer_class = RoomSerializer
+
+
+# 🔹 BOOK ROOM
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated])
+def book_room(request):
+    serializer = CreateReservationSerializer(data=request.data)
+
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    reservation = Reservation.objects.create(
+        user=request.user,
+        room=serializer.validated_data["room"],
+        check_in=serializer.validated_data["check_in"],
+        check_out=serializer.validated_data["check_out"],
+    )
+
     return Response(
-        {"message": "user registered successfully", "user_id": user.id},
+        ReservationSerializer(reservation).data,
         status=status.HTTP_201_CREATED,
     )
 
 
+# 🔹 MY RESERVATIONS
 @api_view(["GET"])
-def available_rooms(request):
-    check_in = parse_date(request.query_params.get("check_in", ""))
-    check_out = parse_date(request.query_params.get("check_out", ""))
-
-    if not check_in or not check_out:
-        return Response(
-            {"detail": "Provide valid check_in and check_out query params (YYYY-MM-DD)."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-
-    if check_in >= check_out:
-        return Response(
-            {"detail": "check_out must be after check_in."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-
-    unavailable_ids = Booking.objects.filter(
-        check_in__lt=check_out,
-        check_out__gt=check_in,
-    ).exclude(status=Booking.Status.CANCELLED).values_list("room_id", flat=True)
-
-    rooms = Room.objects.filter(is_active=True).exclude(id__in=unavailable_ids).select_related("hotel")
-    serializer = RoomSerializer(rooms, many=True)
+@permission_classes([permissions.IsAuthenticated])
+def my_reservations(request):
+    reservations = Reservation.objects.filter(user=request.user).select_related("room")
+    serializer = ReservationSerializer(reservations, many=True)
     return Response(serializer.data)
-
-
-class HotelViewSet(viewsets.ModelViewSet):
-    queryset = Hotel.objects.all()
-    serializer_class = HotelSerializer
-
-
-class RoomViewSet(viewsets.ModelViewSet):
-    queryset = Room.objects.select_related("hotel").all()
-    serializer_class = RoomSerializer
-
-
-class GuestViewSet(viewsets.ModelViewSet):
-    queryset = Guest.objects.all()
-    serializer_class = GuestSerializer
-
-
-class BookingViewSet(viewsets.ModelViewSet):
-    queryset = Booking.objects.select_related("guest", "room", "room__hotel").all()
-    serializer_class = BookingSerializer
